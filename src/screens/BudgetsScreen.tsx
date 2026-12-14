@@ -219,8 +219,8 @@ export default function BudgetsScreen() {
                 <div className="flex items-center gap-2">
                   <input
                     type="number"
-                    min="1"
-                    step={displayCurrency === 'MYR' ? '0.01' : '1000'}
+                    min={displayCurrency === 'MYR' ? '0.01' : '1'}
+                    step={displayCurrency === 'MYR' ? '0.01' : '1'}
                     value={editValue}
                     onChange={e => setEditValue(e.target.value)}
                     className="flex-1 border border-indigo-400 dark:bg-white/5 dark:text-white rounded-xl px-3 py-1.5 text-sm font-semibold"
@@ -343,8 +343,8 @@ export default function BudgetsScreen() {
                 </div>
                 <input
                   type="number"
-                  min="1"
-                  step={inputCurrency === 'MYR' ? '0.01' : '1000'}
+                  min={inputCurrency === 'MYR' ? '0.01' : '1'}
+                  step={inputCurrency === 'MYR' ? '0.01' : '1'}
                   value={newLimit}
                   onChange={e => setNewLimit(e.target.value)}
                   placeholder={inputCurrency === 'MYR' ? '100.00' : '300000'}

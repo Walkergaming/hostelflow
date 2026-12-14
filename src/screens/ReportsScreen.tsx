@@ -35,6 +35,7 @@ export default function ReportsScreen() {
     globalExchangeRate,
     currentUser,
     isTreasurer,
+    isGroupAdmin,
   } = useApp();
 
   const cur: Currency = displayCurrency;
@@ -242,8 +243,8 @@ export default function ReportsScreen() {
       return;
     }
 
-    // Group broadcast: only prefill member emails when caller is admin or active treasurer
-    const canBroadcastMemberEmails = !!(currentUser?.role === 'admin' || isTreasurer);
+    // Group broadcast: only prefill member emails when caller is group admin or active treasurer
+    const canBroadcastMemberEmails = !!(isGroupAdmin || isTreasurer);
     if (canBroadcastMemberEmails) {
       const bcc = activeGroupMembers
         .map(m => m.email)

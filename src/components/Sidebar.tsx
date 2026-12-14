@@ -27,7 +27,7 @@ const NAV: { id: Screen; label: string; icon: React.ElementType }[] = [
 ];
 
 export default function Sidebar({ activeScreen, onNavigate }: SidebarProps) {
-  const { currentUser, activeGroup, groups, setActiveGroupId, darkMode, toggleDarkMode, logout, isTreasurer } = useApp();
+  const { currentUser, activeGroup, groups, setActiveGroupId, darkMode, toggleDarkMode, logout, isTreasurer, isGroupAdmin } = useApp();
   const [groupOpen, setGroupOpen] = React.useState(false);
 
   if (!currentUser) return null;
@@ -125,7 +125,7 @@ export default function Sidebar({ activeScreen, onNavigate }: SidebarProps) {
                   <span className="text-xs">Bendahara</span>
                 </span>
               )}
-              {currentUser.role === 'admin' && (
+              {isGroupAdmin && (
                 <span className="inline-flex items-center ml-1 bg-indigo-500/30 text-indigo-300 rounded px-1 text-[10px] font-semibold">
                   ADMIN
                 </span>

@@ -82,11 +82,17 @@ export function normalizeApiPathname(rawPathname) {
   return pathname;
 }
 
+export function isUserGroupAdmin(user, group) {
+  if (!user || !group) return false;
+  if (group.adminId) return group.adminId === user.id;
+  return user.role === 'admin';
+}
+
 /**
  * Shared API router for both local Node HTTP server and Netlify Functions.
  * storage: { readDb, mutateDb, saveUpload, readUpload }
  */
-export async function handleApiRequest({ method, pathname: rawPathname, readBodyJson, storage }) {
+export async function handleApiRequest({ method, pathname: rawPathname, searchParams, readBodyJson, storage }) {
   const pathname = normalizeApiPathname(rawPathname);
 
   if (method === 'OPTIONS') {
@@ -226,6 +232,7 @@ export async function handleApiRequest({ method, pathname: rawPathname, readBody
           id: newGroupId,
           name: groupName,
           currency: groupCurrency,
+          adminId: newUserId,
           treasurerId: newUserId,
           memberIds: [newUserId],
           monthlyDue,
@@ -302,6 +309,7 @@ export async function handleApiRequest({ method, pathname: rawPathname, readBody
         id: newGroupId,
         name: cleanName,
         currency: cur,
+        adminId: user.id,
         treasurerId: user.id,
         memberIds: [user.id],
         monthlyDue,
@@ -366,6 +374,35 @@ export async function handleApiRequest({ method, pathname: rawPathname, readBody
     return jsonResponse(out.status, out.body);
   }
 
+  // Groups: Delete group (strictly Group Admin)
+  if (method === 'DELETE' && pathname.match(/^\/api\/groups\/[^/]+$/)) {
+    const groupId = pathname.split('/')[3];
+    const body = await readBodyJson().catch(() => ({}));
+    const callerUserId = searchParams?.get('callerUserId') || body.callerUserId;
+    const out = await storage.mutateDb(db => {
+      const caller = db.users.find(u => u.id === callerUserId);
+      const group = db.groups.find(g => g.id === groupId);
+      if (!caller) return { commit: false, payload: { status: 401, body: { success: false, message: 'Belum login.' } } };
+      if (!group) return { commit: false, payload: { status: 404, body: { success: false, message: 'Grup tidak ditemukan.' } } };
+      if (!isUserGroupAdmin(caller, group)) {
+        return { commit: false, payload: { status: 403, body: { success: false, message: 'Hanya Admin grup yang dapat menghapus grup ini.' } } };
+      }
+      db.groups = db.groups.filter(g => g.id !== groupId);
+      db.transactions = db.transactions.filter(t => t.groupId !== groupId);
+      db.contributions = db.contributions.filter(c => c.groupId !== groupId);
+      db.inventoryItems = db.inventoryItems.filter(i => i.groupId !== groupId);
+      db.budgets = db.budgets.filter(b => b.groupId !== groupId);
+      return {
+        commit: true,
+        payload: {
+          status: 200,
+          body: { success: true, message: `Grup "${group.name}" berhasil dihapus.`, state: sanitizeDbForClient(db) },
+        },
+      };
+    });
+    return jsonResponse(out.status, out.body);
+  }
+
   // Groups: Change treasurer (strictly Admin or active Treasurer)
   if (method === 'POST' && pathname === '/api/groups/treasurer') {
     const body = await readBodyJson();
@@ -374,7 +411,7 @@ export async function handleApiRequest({ method, pathname: rawPathname, readBody
       const group = db.groups.find(g => g.id === body.groupId);
       if (!caller) return { commit: false, payload: { status: 401, body: { success: false, message: 'Belum login.' } } };
       if (!group) return { commit: false, payload: { status: 404, body: { success: false, message: 'Grup tidak ditemukan.' } } };
-      if (caller.role !== 'admin' && group.treasurerId !== caller.id) {
+      if (!isUserGroupAdmin(caller, group) && group.treasurerId !== caller.id) {
         return { commit: false, payload: { status: 403, body: { success: false, message: 'Akses ditolak: hanya admin atau bendahara aktif yang dapat mengganti bendahara.' } } };
       }
       if (!group.memberIds.includes(body.newTreasurerId)) {
@@ -411,7 +448,7 @@ export async function handleApiRequest({ method, pathname: rawPathname, readBody
       if (!tx) return { commit: false, payload: { status: 404, body: { success: false, message: 'Transaksi tidak ditemukan.' } } };
       const group = db.groups.find(g => g.id === tx.groupId);
       if (!group) return { commit: false, payload: { status: 404, body: { success: false, message: 'Grup tidak ditemukan.' } } };
-      if (caller.role !== 'admin' && group.treasurerId !== caller.id) {
+      if (!isUserGroupAdmin(caller, group) && group.treasurerId !== caller.id) {
         return { commit: false, payload: { status: 403, body: { success: false, message: 'Hanya admin atau bendahara aktif yang dapat melunasi talangan.' } } };
       }
       tx.isReimbursed = true;
@@ -439,7 +476,7 @@ export async function handleApiRequest({ method, pathname: rawPathname, readBody
       const caller = db.users.find(u => u.id === body.callerUserId);
       const group = db.groups.find(g => g.id === body.groupId);
       if (!caller || !group) return { commit: false, payload: { status: 400, body: { success: false, message: 'Data tidak valid.' } } };
-      if (body.userId !== caller.id && caller.role !== 'admin' && group.treasurerId !== caller.id) {
+      if (body.userId !== caller.id && !isUserGroupAdmin(caller, group) && group.treasurerId !== caller.id) {
         return { commit: false, payload: { status: 403, body: { success: false, message: 'Anda hanya dapat membayar iuran untuk akun Anda sendiri.' } } };
       }
       const hasMatch = db.contributions.some(

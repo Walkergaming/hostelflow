@@ -99,6 +99,7 @@ const server = http.createServer(async (req, res) => {
     const apiResult = await handleApiRequest({
       method: req.method || 'GET',
       pathname,
+      searchParams: url.searchParams,
       readBodyJson: () => readBody(req),
       storage: fsStorage,
     });

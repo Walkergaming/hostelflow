@@ -89,6 +89,7 @@ export default async function handler(req) {
     const result = await handleApiRequest({
       method: req.method,
       pathname: url.pathname,
+      searchParams: url.searchParams,
       readBodyJson: async () => {
         const text = await req.text();
         if (text.length > 8 * 1024 * 1024) {

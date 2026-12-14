@@ -337,8 +337,8 @@ export default function AuthScreen() {
                         </label>
                         <input
                           type="number"
-                          min="1"
-                          step={newGroupCurrency === 'MYR' ? '0.01' : '1000'}
+                          min={newGroupCurrency === 'MYR' ? '0.01' : '1'}
+                          step={newGroupCurrency === 'MYR' ? '0.01' : '1'}
                           value={newGroupDue}
                           onChange={e => setNewGroupDue(e.target.value)}
                           required

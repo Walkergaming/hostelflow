@@ -20,6 +20,7 @@ export interface Group {
   id: string;
   name: string;
   currency: Currency;
+  adminId?: string;
   treasurerId: string;
   memberIds: string[];
   monthlyDue: number;

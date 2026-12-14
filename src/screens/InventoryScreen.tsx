@@ -439,7 +439,7 @@ function AddItemModal({ onClose }: { onClose: () => void }) {
                 <input
                   type="number"
                   min={0}
-                  step={purchaseCurrency === 'MYR' ? '0.01' : '100'}
+                  step={purchaseCurrency === 'MYR' ? '0.01' : '1'}
                   value={purchasePrice}
                   onChange={e => setPurchasePrice(e.target.value)}
                   placeholder="Opsional"
@@ -586,7 +586,7 @@ function RestockModal({ item, onClose }: { item: InventoryItem; onClose: () => v
               <input
                 type="number"
                 min={0}
-                step={purchaseCurrency === 'MYR' ? '0.01' : '100'}
+                step={purchaseCurrency === 'MYR' ? '0.01' : '1'}
                 value={purchasePrice}
                 onChange={e => setPurchasePrice(e.target.value)}
                 placeholder="0 (opsional)"

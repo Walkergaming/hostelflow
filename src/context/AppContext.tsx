@@ -74,8 +74,9 @@ async function apiRequest<T>(url: string, options?: RequestInit): Promise<{ ok: 
 // ─── Context shape ────────────────────────────────────────────────────────────
 
 interface AppContextType {
-  // Backend status
+  // Backend & hydration status
   backendOnline: boolean;
+  isHydrating: boolean;
 
   // Auth
   currentUser: User | null;
@@ -102,9 +103,11 @@ interface AppContextType {
   // Group actions
   createGroup: (data: CreateGroupInput) => Promise<ActionResult>;
   joinGroupByCode: (inviteCode: string) => Promise<ActionResult>;
+  deleteGroup: (groupId: string) => Promise<ActionResult>;
 
   // Convenience flags
   isTreasurer: boolean;
+  isGroupAdmin: boolean;
 
   // Display currency & global live rate
   displayCurrency: Currency;
@@ -156,20 +159,27 @@ export function useApp(): AppContextType {
 
 // ─── Provider ─────────────────────────────────────────────────────────────────
 
+function isGroupAdminUser(user: User | null | undefined, group: Group | null | undefined): boolean {
+  if (!user || !group) return false;
+  if (group.adminId) return group.adminId === user.id;
+  return user.role === 'admin';
+}
+
 export function AppProvider({ children }: { children: ReactNode }) {
   const [backendOnline, setBackendOnline] = useState(false);
+  const [isHydrating, setIsHydrating] = useState<boolean>(() => !!loadStored<string | null>('session_user', null));
 
   const [usersState, setUsersState]       = useState<User[]>(() => loadStored<User[]>('users', []));
-  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(() => loadStored<string | null>('session_user', null));
   const [groupsState, setGroupsState]     = useState<Group[]>(() => loadStored<Group[]>('groups', []));
   const [txState, setTxState]             = useState<Transaction[]>(() => loadStored<Transaction[]>('tx', []));
   const [personalState, setPersonalState] = useState<PersonalTransaction[]>(() => loadStored<PersonalTransaction[]>('personal', []));
   const [contribState, setContribState]   = useState<Contribution[]>(() => loadStored<Contribution[]>('contrib', []));
   const [invState, setInvState]           = useState<InventoryItem[]>(() => loadStored<InventoryItem[]>('inv', []));
   const [budgetState, setBudgetState]     = useState<Budget[]>(() => loadStored<Budget[]>('budgets', []));
-  const [activeGroupIdState, setActiveGroupIdState] = useState<string>('');
-  const [displayCurrency, setDisplayCurrency] = useState<Currency>('IDR');
-  const [darkMode, setDarkMode]           = useState(false);
+  const [activeGroupIdState, setActiveGroupIdState] = useState<string>(() => loadStored<string>('active_group', ''));
+  const [displayCurrency, setDisplayCurrency] = useState<Currency>(() => loadStored<Currency>('currency', 'IDR'));
+  const [darkMode, setDarkMode]           = useState<boolean>(() => loadStored<boolean>('dark_mode', false));
 
   const [globalExchangeRate, setGlobalExchangeRate] = useState<GlobalExchangeRate>(() => loadCachedGlobalRate());
   const [isLoadingRate, setIsLoadingRate] = useState(false);
@@ -189,13 +199,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
     (async () => {
-      const res = await apiRequest<BackendDbState>('/api/state');
-      if (!active) return;
-      if (res.ok && res.data) {
-        setBackendOnline(true);
-        applyServerState(res.data);
-      } else {
-        setBackendOnline(false);
+      try {
+        const res = await apiRequest<BackendDbState>('/api/state');
+        if (!active) return;
+        if (res.ok && res.data) {
+          setBackendOnline(true);
+          applyServerState(res.data);
+          const storedUid = loadStored<string | null>('session_user', null);
+          if (storedUid && !res.data.users.some(u => u.id === storedUid)) {
+            setCurrentUserId(null);
+            setActiveGroupIdState('');
+          }
+        } else {
+          setBackendOnline(false);
+        }
+      } finally {
+        if (active) setIsHydrating(false);
       }
     })();
     return () => {
@@ -221,7 +240,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('online', handleOnline);
   }, [refreshGlobalRate]);
 
-  // Persist local cache
+  // Persist local cache & session
   useEffect(() => { localStorage.setItem(`${STORAGE_PREFIX}users`, JSON.stringify(usersState)); }, [usersState]);
   useEffect(() => { localStorage.setItem(`${STORAGE_PREFIX}groups`, JSON.stringify(groupsState)); }, [groupsState]);
   useEffect(() => { localStorage.setItem(`${STORAGE_PREFIX}tx`, JSON.stringify(txState)); }, [txState]);
@@ -229,20 +248,46 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => { localStorage.setItem(`${STORAGE_PREFIX}contrib`, JSON.stringify(contribState)); }, [contribState]);
   useEffect(() => { localStorage.setItem(`${STORAGE_PREFIX}inv`, JSON.stringify(invState)); }, [invState]);
   useEffect(() => { localStorage.setItem(`${STORAGE_PREFIX}budgets`, JSON.stringify(budgetState)); }, [budgetState]);
+  useEffect(() => {
+    if (currentUserId) localStorage.setItem(`${STORAGE_PREFIX}session_user`, JSON.stringify(currentUserId));
+    else localStorage.removeItem(`${STORAGE_PREFIX}session_user`);
+  }, [currentUserId]);
+  useEffect(() => {
+    if (activeGroupIdState) localStorage.setItem(`${STORAGE_PREFIX}active_group`, JSON.stringify(activeGroupIdState));
+    else localStorage.removeItem(`${STORAGE_PREFIX}active_group`);
+  }, [activeGroupIdState]);
+  useEffect(() => { localStorage.setItem(`${STORAGE_PREFIX}currency`, JSON.stringify(displayCurrency)); }, [displayCurrency]);
+  useEffect(() => {
+    localStorage.setItem(`${STORAGE_PREFIX}dark_mode`, JSON.stringify(darkMode));
+    document.documentElement.classList.toggle('dark', darkMode);
+  }, [darkMode]);
 
   // ── Derived ────────────────────────────────────────────────────────────────
   const currentUser   = currentUserId ? (usersState.find(u => u.id === currentUserId) ?? null) : null;
   const isAuthenticated = !!currentUser;
 
+  const userGroups = useMemo(
+    () => (currentUser ? groupsState.filter(g => g.memberIds.includes(currentUser.id)) : []),
+    [currentUser, groupsState]
+  );
+
+  const effectiveActiveGroupId = useMemo(() => {
+    if (activeGroupIdState && userGroups.some(g => g.id === activeGroupIdState)) {
+      return activeGroupIdState;
+    }
+    return userGroups[0]?.id ?? '';
+  }, [activeGroupIdState, userGroups]);
+
   const activeGroup = useMemo(() => {
-    const raw = groupsState.find(g => g.id === activeGroupIdState) ?? null;
+    const raw = groupsState.find(g => g.id === effectiveActiveGroupId) ?? null;
     return raw ? { ...raw, exchangeRate: globalExchangeRate.rate } : null;
-  }, [groupsState, activeGroupIdState, globalExchangeRate.rate]);
+  }, [groupsState, effectiveActiveGroupId, globalExchangeRate.rate]);
 
   const activeGroupMembers = activeGroup
     ? usersState.filter(u => activeGroup.memberIds.includes(u.id))
     : [];
   const isTreasurer = !!(currentUser && activeGroup && activeGroup.treasurerId === currentUser.id);
+  const isGroupAdmin = isGroupAdminUser(currentUser, activeGroup);
 
   // Compute spent per budget dynamically (including reimbursed or kas_bersama expenses)
   const computedBudgets = useMemo(() => {
@@ -410,6 +455,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         id: newGroupId,
         name: groupName,
         currency: groupCurrency,
+        adminId: newUserId,
         treasurerId: newUserId,
         memberIds: [newUserId],
         monthlyDue,
@@ -438,6 +484,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(() => {
     setCurrentUserId(null);
+    setActiveGroupIdState('');
+    localStorage.removeItem(`${STORAGE_PREFIX}session_user`);
+    localStorage.removeItem(`${STORAGE_PREFIX}active_group`);
   }, []);
 
   const changePassword = useCallback(async (oldPassword: string, newPassword: string): Promise<ActionResult> => {
@@ -513,6 +562,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         id: newGroupId,
         name: cleanName,
         currency: data.currency,
+        adminId: currentUser.id,
         treasurerId: currentUser.id,
         memberIds: [currentUser.id],
         monthlyDue: data.monthlyDue,
@@ -589,13 +639,50 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // ── Theme ──────────────────────────────────────────────────────────────────
   const toggleDarkMode = useCallback(() => {
-    setDarkMode(d => {
-      const next = !d;
-      if (next) document.documentElement.classList.add('dark');
-      else document.documentElement.classList.remove('dark');
-      return next;
-    });
+    setDarkMode(d => !d);
   }, []);
+
+  const deleteGroup = useCallback(async (groupId: string): Promise<ActionResult> => {
+    if (!currentUser) return { success: false, message: 'Belum login.' };
+    const target = groupsState.find(g => g.id === groupId);
+    if (!target) return { success: false, message: 'Grup tidak ditemukan.' };
+    if (!isGroupAdminUser(currentUser, target)) {
+      return { success: false, message: 'Hanya Admin grup yang dapat menghapus grup ini.' };
+    }
+
+    const res = await apiRequest<{ success: boolean; message?: string; state?: BackendDbState }>(
+      `/api/groups/${groupId}?callerUserId=${encodeURIComponent(currentUser.id)}`,
+      {
+        method: 'DELETE',
+        body: JSON.stringify({ callerUserId: currentUser.id }),
+      }
+    );
+
+    if (res.status > 0) {
+      if (!res.ok || !res.data?.success) {
+        return { success: false, message: res.data?.message || 'Gagal menghapus grup.' };
+      }
+      if (res.data.state) {
+        applyServerState(res.data.state);
+        const nextGroup = res.data.state.groups.find(g => g.memberIds.includes(currentUser.id));
+        setActiveGroupIdState(nextGroup?.id ?? '');
+        if (nextGroup) setDisplayCurrency(nextGroup.currency);
+      }
+      return { success: true, message: res.data.message || `Grup "${target.name}" berhasil dihapus.` };
+    }
+
+    // Fallback offline deletion
+    const remainingGroups = groupsState.filter(g => g.id !== groupId);
+    setGroupsState(remainingGroups);
+    setTxState(prev => prev.filter(t => t.groupId !== groupId));
+    setContribState(prev => prev.filter(c => c.groupId !== groupId));
+    setInvState(prev => prev.filter(i => i.groupId !== groupId));
+    setBudgetState(prev => prev.filter(b => b.groupId !== groupId));
+    const nextGroup = remainingGroups.find(g => g.memberIds.includes(currentUser.id));
+    setActiveGroupIdState(nextGroup?.id ?? '');
+    if (nextGroup) setDisplayCurrency(nextGroup.currency);
+    return { success: true, message: `Grup "${target.name}" berhasil dihapus.` };
+  }, [currentUser, groupsState, applyServerState]);
 
   // ── Upload Invoice Image ───────────────────────────────────────────────────
   const uploadInvoiceImage = useCallback(async (dataUrl: string, filename = 'invoice.jpg'): Promise<string> => {
@@ -634,7 +721,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!tx) return { success: false, message: 'Transaksi tidak ditemukan.' };
     const grp = groupsState.find(g => g.id === tx.groupId);
     if (!grp) return { success: false, message: 'Grup tidak ditemukan.' };
-    if (currentUser.role !== 'admin' && grp.treasurerId !== currentUser.id) {
+    if (!isGroupAdminUser(currentUser, grp) && grp.treasurerId !== currentUser.id) {
       return { success: false, message: 'Hanya admin atau bendahara aktif yang dapat melunasi talangan.' };
     }
 
@@ -678,7 +765,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const group = groupsState.find(g => g.id === groupId);
     if (!group) return { success: false, message: 'Grup tidak ditemukan.' };
 
-    const isAdmin = currentUser.role === 'admin';
+    const isAdmin = isGroupAdminUser(currentUser, group);
     const isCurrentTreasurer = group.treasurerId === currentUser.id;
     if (userId !== currentUser.id && !isAdmin && !isCurrentTreasurer) {
       return { success: false, message: 'Anda hanya dapat membayar iuran untuk akun Anda sendiri.' };
@@ -928,7 +1015,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const group = groupsState.find(g => g.id === groupId);
     if (!group) return { success: false, message: 'Grup tidak ditemukan.' };
 
-    const isAdmin = currentUser.role === 'admin';
+    const isAdmin = isGroupAdminUser(currentUser, group);
     const isCurrentTreasurer = group.treasurerId === currentUser.id;
 
     if (!isAdmin && !isCurrentTreasurer) {
@@ -959,6 +1046,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const value: AppContextType = {
     backendOnline,
+    isHydrating,
     currentUser, isAuthenticated,
     login, register, logout, changePassword,
     users: usersState,
@@ -969,8 +1057,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     inventoryItems: invState,
     budgets: computedBudgets,
     activeGroup, setActiveGroupId, activeGroupMembers,
-    createGroup, joinGroupByCode,
-    isTreasurer,
+    createGroup, joinGroupByCode, deleteGroup,
+    isTreasurer, isGroupAdmin,
     displayCurrency, setDisplayCurrency,
     globalExchangeRate, isLoadingRate, refreshGlobalRate,
     darkMode, toggleDarkMode,

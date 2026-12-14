@@ -4,7 +4,7 @@ import type { Currency } from '../types';
 import { formatCurrency, getInitials, convertCurrency } from '../utils/formatters';
 import {
   Crown, Lock, User, Building, Bell, Shield, KeyRound,
-  CheckCircle2, Copy, Check, PlusCircle, LogIn, RefreshCw, ArrowRightLeft, Globe,
+  CheckCircle2, Copy, Check, PlusCircle, LogIn, RefreshCw, ArrowRightLeft, Globe, Trash2, AlertTriangle, X,
 } from 'lucide-react';
 
 type Tab = 'profile' | 'hostel' | 'notifications' | 'currency';
@@ -12,18 +12,18 @@ type Tab = 'profile' | 'hostel' | 'notifications' | 'currency';
 export default function SettingsScreen() {
   const {
     currentUser, activeGroup, activeGroupMembers,
-    isTreasurer, changePassword,
+    isTreasurer, isGroupAdmin, changePassword,
     setGroupTreasurer, displayCurrency, setDisplayCurrency,
     globalExchangeRate, isLoadingRate, refreshGlobalRate,
-    createGroup, joinGroupByCode,
+    createGroup, joinGroupByCode, deleteGroup,
   } = useApp();
 
-  const [tab, setTab] = useState<Tab>('profile');
+  const [tab, setTab] = useState<Tab>(() => (activeGroup ? 'profile' : 'hostel'));
   const [treasurerMsg, setTreasurerMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [selectedTreasurerId, setSelectedTreasurerId] = useState('');
   const [copiedCode, setCopiedCode] = useState(false);
 
-  // Join / Create group state
+  // Join / Create / Delete group state
   const [groupActionMode, setGroupActionMode] = useState<'none' | 'join' | 'create'>('none');
   const [joinCode, setJoinCode] = useState('');
   const [newGrpName, setNewGrpName] = useState('');
@@ -31,6 +31,9 @@ export default function SettingsScreen() {
   const [newGrpDue, setNewGrpDue] = useState('150000');
   const [newGrpCode, setNewGrpCode] = useState('');
   const [groupMsg, setGroupMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletingGroup, setDeletingGroup] = useState(false);
 
   // Currency converter state
   const [calcAmount, setCalcAmount] = useState('100');
@@ -42,14 +45,17 @@ export default function SettingsScreen() {
   const [confirmPass, setConfirmPass] = useState('');
   const [passMsg, setPassMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
-  if (!currentUser || !activeGroup) return null;
+  if (!currentUser) return null;
 
-  const isAdmin = currentUser.role === 'admin';
+  const isAdmin = isGroupAdmin;
   const canChangeTreasurer = isAdmin || isTreasurer;
-  const candidateMembers = activeGroupMembers.filter(m => m.id !== activeGroup.treasurerId);
+  const candidateMembers = activeGroup
+    ? activeGroupMembers.filter(m => m.id !== activeGroup.treasurerId)
+    : [];
 
   const handleSetTreasurer = async (e: FormEvent) => {
     e.preventDefault();
+    if (!activeGroup) return;
     const targetId = selectedTreasurerId || candidateMembers[0]?.id;
     if (!targetId) return;
     const result = await setGroupTreasurer(activeGroup.id, targetId);
@@ -106,9 +112,26 @@ export default function SettingsScreen() {
   };
 
   const handleCopyInvite = () => {
+    if (!activeGroup) return;
     navigator.clipboard.writeText(activeGroup.inviteCode);
     setCopiedCode(true);
     setTimeout(() => setCopiedCode(false), 2000);
+  };
+
+  const handleConfirmDeleteGroup = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeGroup) return;
+    if (deleteConfirmText.trim() !== activeGroup.name) {
+      setGroupMsg({ ok: false, text: 'Nama grup yang diketik tidak cocok.' });
+      return;
+    }
+    setDeletingGroup(true);
+    const res = await deleteGroup(activeGroup.id);
+    setDeletingGroup(false);
+    setShowDeleteConfirm(false);
+    setDeleteConfirmText('');
+    setGroupMsg({ ok: res.success, text: res.message ?? '' });
+    setTimeout(() => setGroupMsg(null), 4000);
   };
 
   const tabs: { id: Tab; label: string; icon: React.ElementType }[] = [
@@ -288,30 +311,43 @@ export default function SettingsScreen() {
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-3 text-sm">
-              <div><p className="text-gray-400">Nama</p><p className="font-semibold text-gray-800 dark:text-white">{activeGroup.name}</p></div>
-              <div><p className="text-gray-400">Mata Uang</p><p className="font-semibold text-gray-800 dark:text-white">{activeGroup.currency}</p></div>
-              <div><p className="text-gray-400">Iuran Bulanan</p><p className="font-semibold text-gray-800 dark:text-white">{formatCurrency(activeGroup.monthlyDue, activeGroup.currency)}</p></div>
-              <div><p className="text-gray-400">Anggota</p><p className="font-semibold text-gray-800 dark:text-white">{activeGroup.memberIds.length} orang</p></div>
-            </div>
-
-            {/* Invite Code (visible only to Admin or Active Treasurer) */}
-            {canChangeTreasurer && (
-              <div className="pt-3 border-t border-gray-100 dark:border-white/10 flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs text-gray-400">Kode Undangan Grup (Bagikan ke penghuni baru)</p>
-                  <p className="font-mono font-bold text-sm text-indigo-600 dark:text-indigo-400">
-                    {activeGroup.inviteCode}
-                  </p>
+            {activeGroup ? (
+              <>
+                <div className="grid grid-cols-2 gap-3 text-sm">
+                  <div><p className="text-gray-400">Nama</p><p className="font-semibold text-gray-800 dark:text-white">{activeGroup.name}</p></div>
+                  <div><p className="text-gray-400">Mata Uang</p><p className="font-semibold text-gray-800 dark:text-white">{activeGroup.currency}</p></div>
+                  <div><p className="text-gray-400">Iuran Bulanan</p><p className="font-semibold text-gray-800 dark:text-white">{formatCurrency(activeGroup.monthlyDue, activeGroup.currency)}</p></div>
+                  <div><p className="text-gray-400">Anggota</p><p className="font-semibold text-gray-800 dark:text-white">{activeGroup.memberIds.length} orang</p></div>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleCopyInvite}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 text-xs font-semibold"
-                >
-                  {copiedCode ? <Check size={14} /> : <Copy size={14} />}
-                  {copiedCode ? 'Tersalin' : 'Salin Kode'}
-                </button>
+
+                {/* Invite Code (visible only to Admin or Active Treasurer) */}
+                {canChangeTreasurer && (
+                  <div className="pt-3 border-t border-gray-100 dark:border-white/10 flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs text-gray-400">Kode Undangan Grup (Bagikan ke penghuni baru)</p>
+                      <p className="font-mono font-bold text-sm text-indigo-600 dark:text-indigo-400">
+                        {activeGroup.inviteCode}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleCopyInvite}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 text-xs font-semibold"
+                    >
+                      {copiedCode ? <Check size={14} /> : <Copy size={14} />}
+                      {copiedCode ? 'Tersalin' : 'Salin Kode'}
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="rounded-xl bg-gray-50 dark:bg-white/5 border border-dashed border-gray-200 dark:border-white/15 p-5 text-center space-y-2">
+                <p className="text-sm font-semibold text-gray-700 dark:text-gray-200">
+                  Belum ada grup aktif
+                </p>
+                <p className="text-xs text-gray-400">
+                  Klik <strong>Buat Grup Baru</strong> untuk membuat hostel baru (Anda otomatis menjadi Admin) atau <strong>Gabung Grup</strong> memakai kode undangan.
+                </p>
               </div>
             )}
           </div>
@@ -376,7 +412,8 @@ export default function SettingsScreen() {
                   <label className="block text-xs text-gray-500 mb-1">Iuran ({newGrpCurrency})</label>
                   <input
                     type="number"
-                    min="1"
+                    min={newGrpCurrency === 'MYR' ? '0.01' : '1'}
+                    step={newGrpCurrency === 'MYR' ? '0.01' : '1'}
                     value={newGrpDue}
                     onChange={e => setNewGrpDue(e.target.value)}
                     required
@@ -413,7 +450,7 @@ export default function SettingsScreen() {
           )}
 
           {/* Dedicated Treasurer Management Panel — strictly mounted ONLY for Admin or Active Treasurer */}
-          {canChangeTreasurer && candidateMembers.length > 0 && (
+          {activeGroup && canChangeTreasurer && candidateMembers.length > 0 && (
             <form onSubmit={handleSetTreasurer} className="card border border-indigo-200 dark:border-indigo-500/30 space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="font-semibold text-gray-800 dark:text-white flex items-center gap-2">
@@ -461,41 +498,138 @@ export default function SettingsScreen() {
           )}
 
           {/* Read-only Member List (Email hidden from non-admins to preserve privacy) */}
-          <div className="card">
-            <h3 className="font-semibold text-gray-800 dark:text-white mb-4">Daftar Anggota Hostel</h3>
-            <div className="space-y-3">
-              {activeGroupMembers.map(member => {
-                const isT = activeGroup.treasurerId === member.id;
-                const canSeeEmail = isAdmin || member.id === currentUser.id;
-                return (
-                  <div key={member.id} className="flex items-center gap-3 p-3 rounded-xl hover:bg-gray-50 dark:hover:bg-white/5">
-                    <div
-                      className="w-9 h-9 rounded-xl flex items-center justify-center text-white text-xs font-bold flex-shrink-0"
-                      style={{ background: member.avatarColor }}
-                    >
-                      {getInitials(member.name)}
+          {activeGroup && (
+            <div className="card">
+              <h3 className="font-semibold text-gray-800 dark:text-white mb-4">Daftar Anggota Hostel</h3>
+              <div className="space-y-3">
+                {activeGroupMembers.map(member => {
+                  const isT = activeGroup.treasurerId === member.id;
+                  const isMemberAdmin = activeGroup.adminId
+                    ? activeGroup.adminId === member.id
+                    : member.role === 'admin';
+                  const canSeeEmail = isAdmin || member.id === currentUser.id;
+                  return (
+                    <div key={member.id} className="flex items-center gap-3 p-3 rounded-xl hover:bg-gray-50 dark:hover:bg-white/5">
+                      <div
+                        className="w-9 h-9 rounded-xl flex items-center justify-center text-white text-xs font-bold flex-shrink-0"
+                        style={{ background: member.avatarColor }}
+                      >
+                        {getInitials(member.name)}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-gray-800 dark:text-white">{member.name}</p>
+                        <p className="text-xs text-gray-400">
+                          Kamar {member.roomNumber}
+                          {canSeeEmail ? ` · ${member.email}` : ' · Akun Privat'}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {isMemberAdmin && (
+                          <span className="badge bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300">
+                            Admin
+                          </span>
+                        )}
+                        {isT ? (
+                          <span className="badge bg-yellow-100 dark:bg-yellow-500/20 text-yellow-700 dark:text-yellow-300 flex items-center gap-1">
+                            <Crown size={12} /> Bendahara
+                          </span>
+                        ) : (
+                          !isMemberAdmin && (
+                            <span className="text-xs text-gray-400 dark:text-gray-500">
+                              Penghuni
+                            </span>
+                          )
+                        )}
+                      </div>
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-gray-800 dark:text-white">{member.name}</p>
-                      <p className="text-xs text-gray-400">
-                        Kamar {member.roomNumber}
-                        {canSeeEmail ? ` · ${member.email}` : ' · Akun Privat'}
-                      </p>
-                    </div>
-                    {isT ? (
-                      <span className="badge bg-yellow-100 dark:bg-yellow-500/20 text-yellow-700 dark:text-yellow-300 flex items-center gap-1">
-                        <Crown size={12} /> Bendahara
-                      </span>
-                    ) : (
-                      <span className="text-xs text-gray-400 dark:text-gray-500">
-                        {member.role === 'admin' ? 'Admin' : 'Penghuni'}
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
+
+          {/* Danger Zone: Delete Group (Strictly for Group Admin) */}
+          {activeGroup && isAdmin && (
+            <div className="card border border-red-200 dark:border-red-500/30 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-semibold text-red-600 dark:text-red-400 flex items-center gap-2">
+                    <AlertTriangle size={16} />
+                    Hapus Grup Hostel
+                  </h3>
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                    Jika grup salah dibuat, Admin dapat menghapus permanen grup beserta transaksi, iuran, anggaran, dan inventarisnya.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeleteConfirmText('');
+                    setShowDeleteConfirm(true);
+                  }}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition"
+                >
+                  <Trash2 size={14} />
+                  Hapus Grup Ini
+                </button>
+              </div>
+            </div>
+          )}
+
+          {showDeleteConfirm && activeGroup && (
+            <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+              <form
+                onSubmit={handleConfirmDeleteGroup}
+                className="bg-white dark:bg-[#1E1D30] rounded-2xl w-full max-w-md p-6 shadow-2xl border border-red-200 dark:border-red-500/30 space-y-4"
+              >
+                <div className="flex items-center justify-between">
+                  <h4 className="text-base font-bold text-red-600 dark:text-red-400 flex items-center gap-2">
+                    <AlertTriangle size={18} />
+                    Konfirmasi Hapus Grup
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => setShowDeleteConfirm(false)}
+                    className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+                <p className="text-xs text-gray-600 dark:text-gray-300 leading-relaxed">
+                  Tindakan ini permanen dan akan menghapus grup <strong>{activeGroup.name}</strong> beserta seluruh transaksi, iuran, anggaran, dan inventarisnya.
+                </p>
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Ketik ulang nama grup <span className="font-mono font-bold text-red-600 dark:text-red-400">{activeGroup.name}</span> untuk konfirmasi:
+                  </label>
+                  <input
+                    type="text"
+                    value={deleteConfirmText}
+                    onChange={e => setDeleteConfirmText(e.target.value)}
+                    placeholder={activeGroup.name}
+                    required
+                    className="w-full border border-gray-200 dark:border-white/20 dark:bg-white/5 dark:text-white rounded-xl px-3.5 py-2 text-sm"
+                  />
+                </div>
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowDeleteConfirm(false)}
+                    className="flex-1 py-2.5 rounded-xl border border-gray-200 dark:border-white/20 text-xs font-semibold text-gray-700 dark:text-gray-200"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={deletingGroup || deleteConfirmText.trim() !== activeGroup.name}
+                    className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold transition"
+                  >
+                    {deletingGroup ? 'Menghapus...' : 'Ya, Hapus Permanen'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
         </div>
       )}
 

@@ -6,7 +6,7 @@ import { CheckCircle2, Clock, AlertTriangle, CreditCard } from 'lucide-react';
 import PayDueModal from '../components/modals/PayDueModal';
 
 export default function MonthlyDuesScreen() {
-  const { activeGroup, contributions, users, currentUser, isTreasurer, displayCurrency, globalExchangeRate } = useApp();
+  const { activeGroup, contributions, users, currentUser, isTreasurer, isGroupAdmin, displayCurrency, globalExchangeRate } = useApp();
   const [payTarget, setPayTarget] = useState<{ userId: string; month: string } | null>(null);
 
   const currentMonth = getCurrentMonthKey();
@@ -107,7 +107,7 @@ export default function MonthlyDuesScreen() {
                   {c.status === 'paid' ? 'Lunas' : c.status === 'overdue' ? 'Terlambat' : 'Pending'}
                 </span>
                 {/* Treasurer/Admin can mark payment for others; members can only pay themselves */}
-                {c.status !== 'paid' && (isTreasurer || currentUser?.role === 'admin' || c.userId === currentUser?.id) && (
+                {c.status !== 'paid' && (isTreasurer || isGroupAdmin || c.userId === currentUser?.id) && (
                   <button
                     onClick={() => setPayTarget({ userId: c.userId, month: currentMonth })}
                     className="text-xs bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 px-3 py-1 rounded-lg hover:bg-indigo-200 transition"

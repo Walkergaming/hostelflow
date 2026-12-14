@@ -13,6 +13,7 @@ export default function SharedPoolScreen() {
     globalExchangeRate,
     currentUser,
     isTreasurer,
+    isGroupAdmin,
     reimburseTransaction,
   } = useApp();
   const [showAdd, setShowAdd] = useState(false);
@@ -21,7 +22,7 @@ export default function SharedPoolScreen() {
 
   const rate = globalExchangeRate.rate;
   const cur = displayCurrency;
-  const canReimburse = !!(currentUser && (currentUser.role === 'admin' || isTreasurer));
+  const canReimburse = !!(currentUser && (isGroupAdmin || isTreasurer));
 
   const groupTx = useMemo(
     () => transactions.filter(t => t.groupId === activeGroup?.id),
